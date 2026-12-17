@@ -30,21 +30,48 @@ their data on disk until something changes:
   to be running.
 - **Shared VM image** — a new profile's VM files are cloned from the main `Claude.app`'s
   image. Existing profiles can be switched to the shared image too.
-- **Terminal aliases for Claude Code** — one `claude-<profile>` alias per profile, each with
+- **Terminal commands for Claude Code** — one `claude-<profile>` command per profile, each with
   its own `CLAUDE_CONFIG_DIR`, so every account has its own Claude Code login and settings.
+  Also available on Linux and Windows (see below).
 - **Updates** — after `Claude.app` updates, rebuild the profile apps in one click.
 - **Adopts existing profiles** — uses the common layout
   (`~/.claude-profiles/<profile>/…` and `/Applications/Claude-<profile>.app`), so profiles
   made by other launchers show up and can be converted.
 - **App and CLI** — the same binary opens a window, or runs commands in a terminal.
 
-## Requirements
+## Claude Code profiles on macOS, Linux and Windows
+
+The desktop app part above is macOS only. The Claude Code part also works on its own, on any
+OS, with `claude-profile` — a single dependency-free script that gives every account its own
+Claude Code login and settings (`CLAUDE_CONFIG_DIR`).
+
+| OS | Shells | Install |
+|---|---|---|
+| macOS, Linux, WSL | zsh, bash, fish, sh | `sh cli/install.sh` |
+| Windows | PowerShell 5.1+ and PowerShell 7 | `powershell -ExecutionPolicy Bypass -File cli\install.ps1` |
+
+```text
+claude-profile add work          create a profile
+claude-work                      run Claude Code as that profile (sign in once)
+claude-profile list              list profiles; * marks the one active in this shell
+claude-profile run work -p "…"   run once without the shell command
+claude-profile remove work       delete that profile's Claude Code login and settings
+```
+
+Profiles live in `~/.claude-profiles/<profile>/claude-code` — the same place the macOS app
+uses — so profiles created by either tool show up in both. New profiles appear as
+`claude-<profile>` commands in new terminal windows.
+
+On Windows, if PowerShell refuses to run scripts, allow local scripts once with
+`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+
+## Requirements (macOS app)
 
 - macOS 14 or later, on an APFS disk (the default)
 - `Claude.app` installed in `/Applications`
 - Xcode Command Line Tools to build (`xcode-select --install`)
 
-## Install
+## Install (macOS app)
 
 ```bash
 git clone https://github.com/DevLab-Technologies/claude-profiles.git

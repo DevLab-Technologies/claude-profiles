@@ -1,0 +1,155 @@
+#!/bin/sh
+# claude-profile: one Claude Code login and settings per account, for macOS and Linux.
+# Each profile is a CLAUDE_CONFIG_DIR at ~/.claude-profiles/<profile>/claude-code
+# (the same layout claude-profiles.app uses on macOS, so profiles are shared with it).
+set -eu
+
+VERSION=1.0.0
+ROOT="${CLAUDE_PROFILES_HOME:-$HOME/.claude-profiles}"
+
+die() { printf 'claude-profile: %s\n' "$*" >&2; exit 1; }
+
+usage() {
+    cat <<'EOF'
+usage: claude-profile <command>
+
+  add <name>            create a profile (alias: claude-<name>)
+  list                  list profiles; * marks the one active in this shell
+  run <name> [args...]  run Claude Code with that profile
+  remove <name> [-y]    delete a profile's Claude Code login and settings
+  path <name>           print the profile's config directory
+  current               print the profile active in this shell, if any
+  init <shell>          print shell setup: zsh, bash, sh or fish
+  version
+
+Add to your shell startup (the installer does this for you):
+  zsh/bash:  eval "$(claude-profile init zsh)"
+  fish:      claude-profile init fish | source
+EOF
+}
+
+slugify() {
+    printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | sed -e 's/[^a-z0-9][^a-z0-9]*/-/g' -e 's/^-//' -e 's/-$//'
+}
+
+config_dir() { printf '%s/%s/claude-code' "$ROOT" "$1"; }
+
+profiles() {
+    [ -d "$ROOT" ] || return 0
+    for d in "$ROOT"/*/claude-code; do
+        [ -d "$d" ] && basename "$(dirname "$d")"
+    done
+    return 0
+}
+
+require() {
+    [ -n "${1:-}" ] || die "missing profile name"
+    [ -d "$(config_dir "$1")" ] || die "no profile named '$1' (see: claude-profile list)"
+}
+
+# Quote a string for single-quoted shell syntax.
+squote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+
+current() {
+    [ -n "${CLAUDE_CONFIG_DIR:-}" ] || return 0
+    for p in $(profiles); do
+        [ "$CLAUDE_CONFIG_DIR" = "$(config_dir "$p")" ] && { printf '%s\n' "$p"; return 0; }
+    done
+    return 0
+}
+
+cmd="${1:-help}"
+[ $# -gt 0 ] && shift
+
+case "$cmd" in
+    add|create)
+        [ $# -ge 1 ] || die "usage: claude-profile add <name>"
+        slug=$(slugify "$*")
+        [ -n "$slug" ] || die "the name needs at least one letter or number"
+        dir=$(config_dir "$slug")
+        if [ -d "$dir" ]; then
+            printf 'Profile %s already exists.\n' "$slug"
+        else
+            mkdir -p "$dir"
+            printf 'Created profile %s.\n' "$slug"
+        fi
+        printf 'Open a new terminal, then run: claude-%s   (sign in once)\n' "$slug"
+        ;;
+    list|ls)
+        active=$(current)
+        found=0
+        for p in $(profiles); do
+            found=1
+            if [ "$p" = "$active" ]; then mark='*'; else mark=' '; fi
+            printf '%s claude-%s\n' "$mark" "$p"
+        done
+        [ $found -eq 1 ] || printf 'No profiles yet. Create one: claude-profile add work\n'
+        ;;
+    run)
+        require "${1:-}"
+        p=$1; shift
+        CLAUDE_CONFIG_DIR=$(config_dir "$p")
+        export CLAUDE_CONFIG_DIR
+        command -v claude >/dev/null 2>&1 || die "claude is not on PATH (install Claude Code first)"
+        exec claude "$@"
+        ;;
+    remove|rm)
+        require "${1:-}"
+        p=$1
+        dir=$(config_dir "$p")
+        if [ "${2:-}" != "-y" ]; then
+            printf 'Delete the Claude Code login and settings of %s (%s)? [y/N] ' "$p" "$dir"
+            read -r answer
+            case "$answer" in y|Y|yes) ;; *) echo "Kept."; exit 0 ;; esac
+        fi
+        rm -rf "$dir"
+        # Remove the profile folder too if nothing else (such as desktop data) lives in it.
+        rmdir "$ROOT/$p" 2>/dev/null || true
+        printf 'Removed %s.\n' "$p"
+        ;;
+    path)
+        require "${1:-}"
+        config_dir "$1"; echo
+        ;;
+    current)
+        current
+        ;;
+    init)
+        shell="${1:-$(basename "${SHELL:-sh}")}"
+        case "$shell" in
+            zsh|bash)
+                # Functions, not aliases: they work in scripts and right after eval.
+                echo "# claude-profile $VERSION"
+                for p in $(profiles); do
+                    printf 'unalias claude-%s 2>/dev/null\n' "$p"
+                    printf 'function claude-%s { CLAUDE_CONFIG_DIR=%s command claude "$@"; }\n' "$p" "$(squote "$(config_dir "$p")")"
+                done
+                ;;
+            sh|dash|ksh)
+                # POSIX function names cannot contain "-", so plain sh gets aliases.
+                echo "# claude-profile $VERSION"
+                for p in $(profiles); do
+                    printf 'alias claude-%s=%s\n' "$p" "$(squote "CLAUDE_CONFIG_DIR=$(squote "$(config_dir "$p")") claude")"
+                done
+                ;;
+            fish)
+                echo "# claude-profile $VERSION"
+                for p in $(profiles); do
+                    printf 'function claude-%s --wraps claude\n    env CLAUDE_CONFIG_DIR=%s claude $argv\nend\n' \
+                        "$p" "$(squote "$(config_dir "$p")")"
+                done
+                ;;
+            *) die "unsupported shell '$shell' (use zsh, bash, sh or fish; on Windows use claude-profile.ps1)" ;;
+        esac
+        ;;
+    version|--version|-v)
+        echo "claude-profile $VERSION"
+        ;;
+    help|--help|-h)
+        usage
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
