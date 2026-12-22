@@ -44,7 +44,7 @@ final class Store: ObservableObject {
     }
 
     var needsRebuild: [Profile] {
-        profiles.filter { $0.kind == .legacy || ($0.kind == .clone && $0.appVersion != mainVersion) }
+        profiles.filter { $0.kind == .copy }
     }
 }
 
@@ -92,7 +92,7 @@ struct ContentView: View {
         HStack(alignment: .top, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Claude profiles").font(.title2.bold())
-                Text("Claude.app \(store.mainVersion ?? "not found") · profile apps are clones and share the main VM image")
+                Text("Claude.app \(store.mainVersion ?? "not found") · every profile runs this app and can share its VM image")
                     .foregroundStyle(.secondary).font(.callout)
             }
             Spacer()
@@ -101,11 +101,11 @@ struct ContentView: View {
                     Button {
                         let targets = store.needsRebuild.filter { !$0.running }
                         let skipped = store.needsRebuild.count - targets.count
-                        store.perform("Rebuilding \(targets.count) profile app(s)") { m, log in
+                        store.perform("Converting \(targets.count) profile app(s)") { m, log in
                             for p in targets { log("· \(p.name)"); _ = try m.build(name: p.name, slug: p.slug, log: log) }
-                            return skipped > 0 ? "Skipped \(skipped) running profile(s). Quit them and rebuild." : "Done."
+                            return skipped > 0 ? "Skipped \(skipped) running profile(s). Quit them and convert again." : "Done."
                         }
-                    } label: { Label("Rebuild \(store.needsRebuild.count) outdated", systemImage: "hammer") }
+                    } label: { Label("Convert \(store.needsRebuild.count) old copies", systemImage: "hammer") }
                 }
                 Button {
                     store.perform("Installing terminal aliases") { m, _ in
@@ -131,14 +131,16 @@ struct ContentView: View {
                 Text("\(p.alias) · \(p.slug)").font(.caption.monospaced()).foregroundStyle(.secondary)
             }
             Spacer()
-            badge(p.kind == .clone ? "Clone \(p.appVersion ?? "")" : p.kind.rawValue.capitalized,
-                  icon: p.kind == .clone ? "square.on.square" : "doc.on.doc",
-                  warn: p.kind != .clone || p.appVersion != store.mainVersion)
+            badge(p.kind.rawValue.capitalized,
+                  icon: p.kind == .launcher ? "arrow.up.forward.app" : "doc.on.doc",
+                  warn: p.kind != .launcher)
             badge("VM: \(p.vm.label)", icon: "cpu", warn: { if case .ownCopy = p.vm { return true }; if case .partlyShared = p.vm { return true }; return false }())
-            Button("Open") { try? store.manager.launch(p.slug) }
-                .disabled(p.kind == .missing)
+            Button("Open") {
+                store.perform("Opening \(p.name)") { m, _ in try m.launch(p.slug); return nil }
+            }
+            .disabled(store.busy != nil)
             Menu {
-                Button(p.kind == .clone ? "Rebuild app" : "Convert to clone") {
+                Button(p.kind == .copy ? "Convert to launcher" : "Rebuild app") {
                     store.perform("Rebuilding \(p.name)") { m, log in _ = try m.build(name: p.name, slug: p.slug, log: log); return nil }
                 }
                 Divider()
@@ -192,7 +194,7 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("New profile").font(.headline)
             TextField("Name, e.g. Work", text: $newName).textFieldStyle(.roundedBorder).frame(width: 320)
-            Text("Creates Claude-\(store.manager.slugify(newName).isEmpty ? "name" : store.manager.slugify(newName)).app as a clone of Claude.app and the terminal alias claude-\(store.manager.slugify(newName)).")
+            Text("Creates Claude-\(store.manager.slugify(newName).isEmpty ? "name" : store.manager.slugify(newName)).app, which opens Claude with its own data folder, and the terminal alias claude-\(store.manager.slugify(newName)).")
                 .font(.caption).foregroundStyle(.secondary).frame(width: 320, alignment: .leading)
             HStack {
                 Spacer()

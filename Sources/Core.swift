@@ -17,6 +17,7 @@ enum Layout {
     static let builderKey = "ClaudeProfilesBuilder"
     static let builderValue = "claude-profiles"
     static let dataDirKey = "ClaudeProfileDataDir"
+    static let mainAppKey = "ClaudeProfileMainApp"
     static let displayNameKey = "ClaudeProfileName"
 
     static func profileRoot(_ slug: String) -> URL { profilesRoot.appendingPathComponent(slug) }
@@ -48,8 +49,8 @@ struct ProfileError: LocalizedError {
 // MARK: - Model
 
 enum AppKind: String {
-    case clone = "clone"        // built by this app: APFS clone, near-zero disk
-    case legacy = "full copy"   // built by another launcher: full copy of Claude.app
+    case launcher = "launcher"  // built by this app: starts the installed Claude.app
+    case copy = "old copy"      // re-signed copy of Claude.app, which current versions refuse to run
     case missing = "no app"
 }
 
@@ -75,7 +76,6 @@ struct Profile: Identifiable, Equatable {
     let slug: String
     var name: String
     var kind: AppKind
-    var appVersion: String?
     var running: Bool
     var vm: VMState
     var id: String { slug }
@@ -175,11 +175,10 @@ final class ProfileManager {
         let info = infoPlist(Layout.appURL(slug))
         let kind: AppKind
         if info == nil { kind = .missing }
-        else if info?[Layout.builderKey] as? String == Layout.builderValue { kind = .clone }
-        else { kind = .legacy }
+        else if info?[Layout.mainAppKey] != nil { kind = .launcher }
+        else { kind = .copy }
         let name = (info?[Layout.displayNameKey] as? String) ?? (info?["CFBundleDisplayName"] as? String) ?? slug
         return Profile(slug: slug, name: name, kind: kind,
-                       appVersion: info?["CFBundleShortVersionString"] as? String,
                        running: isRunning(slug), vm: vmState(slug))
     }
 
@@ -212,7 +211,7 @@ final class ProfileManager {
 
     // MARK: App bundle
 
-    /// Creates the profile (if new) and (re)builds its app as an APFS clone of Claude.app.
+    /// Creates the profile (if new) and (re)builds its launcher app.
     func build(name: String, slug requestedSlug: String? = nil, log: (String) -> Void) throws -> String {
         let slug = requestedSlug ?? slugify(name)
         guard !slug.isEmpty else { throw ProfileError("Profile name needs at least one letter or number.") }
@@ -227,12 +226,9 @@ final class ProfileManager {
         let tmp = Layout.applications.appendingPathComponent(".Claude-\(slug).app.building")
         if fm.fileExists(atPath: tmp.path) { try fm.removeItem(at: tmp) }
 
-        log("Cloning Claude.app")
-        guard clonefile(Layout.mainApp.path, tmp.path, 0) == 0 else {
-            throw ProfileError("Could not clone Claude.app: \(String(cString: strerror(errno)))")
-        }
+        log("Creating the launcher app")
         do {
-            try patch(bundle: tmp, slug: slug, name: name, log: log)
+            try writeLauncherApp(at: tmp, slug: slug, name: name)
         } catch {
             try? fm.removeItem(at: tmp)
             throw error
@@ -255,49 +251,55 @@ final class ProfileManager {
         return slug
     }
 
-    private func patch(bundle: URL, slug: String, name: String, log: (String) -> Void) throws {
-        let contents = bundle.appendingPathComponent("Contents")
-        let plistURL = contents.appendingPathComponent("Info.plist")
-        let data = try Data(contentsOf: plistURL)
-        guard var info = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              let exe = info["CFBundleExecutable"] as? String else {
-            throw ProfileError("Claude.app has an unreadable Info.plist.")
-        }
-        let bundleID = Layout.bundleIDPrefix + slug
-        info["CFBundleIdentifier"] = bundleID
-        // CFBundleName stays "Claude": Electron locates "<CFBundleName> Helper.app" by it.
-        // The Dock and Finder show CFBundleDisplayName.
-        info["CFBundleDisplayName"] = name
-        info[Layout.displayNameKey] = name
-        info[Layout.builderKey] = Layout.builderValue
-        info[Layout.dataDirKey] = Layout.dataDir(slug).path
-        info.removeValue(forKey: "ElectronTeamID")
-        let out = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
-        try out.write(to: plistURL)
-
-        log("Installing the profile launcher")
-        let macOS = contents.appendingPathComponent("MacOS")
-        let realExe = macOS.appendingPathComponent("\(exe).real")
-        try fm.moveItem(at: macOS.appendingPathComponent(exe), to: realExe)
+    /// Writes a small app that starts Claude.app with this profile's data folder.
+    private func writeLauncherApp(at bundle: URL, slug: String, name: String) throws {
         guard let launcher = Bundle.main.url(forResource: "profile-launcher", withExtension: nil) else {
             throw ProfileError("profile-launcher is missing from claude-profiles.app.")
         }
-        try fm.copyItem(at: launcher, to: macOS.appendingPathComponent(exe))
+        let contents = bundle.appendingPathComponent("Contents")
+        let macOS = contents.appendingPathComponent("MacOS")
+        let resources = contents.appendingPathComponent("Resources")
+        try fm.createDirectory(at: macOS, withIntermediateDirectories: true)
+        try fm.createDirectory(at: resources, withIntermediateDirectories: true)
 
-        guard let entitlements = Bundle.main.url(forResource: "profile", withExtension: "entitlements") else {
-            throw ProfileError("profile.entitlements is missing from claude-profiles.app.")
+        let bundleID = Layout.bundleIDPrefix + slug
+        var info: [String: Any] = [
+            "CFBundleExecutable": "launcher",
+            "CFBundleIdentifier": bundleID,
+            "CFBundleInfoDictionaryVersion": "6.0",
+            "CFBundleName": name,
+            "CFBundleDisplayName": name,
+            "CFBundlePackageType": "APPL",
+            "CFBundleShortVersionString": "1.0",
+            "CFBundleVersion": "1",
+            "LSMinimumSystemVersion": "12.0",
+            // The launcher exits at once; Claude.app shows its own Dock icon.
+            "LSUIElement": true,
+            Layout.displayNameKey: name,
+            Layout.builderKey: Layout.builderValue,
+            Layout.mainAppKey: Layout.mainApp.path,
+            Layout.dataDirKey: Layout.dataDir(slug).path,
+        ]
+        if let icon = infoPlist(Layout.mainApp)?["CFBundleIconFile"] as? String {
+            let file = icon.hasSuffix(".icns") ? icon : icon + ".icns"
+            let source = Layout.mainApp.appendingPathComponent("Contents/Resources/\(file)")
+            if fm.fileExists(atPath: source.path) {
+                try fm.copyItem(at: source, to: resources.appendingPathComponent("AppIcon.icns"))
+                info["CFBundleIconFile"] = "AppIcon"
+            }
         }
-        log("Signing")
-        // Only the outer app is re-signed. Frameworks and helpers keep Anthropic's signatures,
-        // so their (large) files stay shared with Claude.app on disk.
-        try run("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", bundleID,
-                                      "--entitlements", entitlements.path, realExe.path])
-        try run("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", bundleID,
-                                      "--entitlements", entitlements.path, bundle.path])
+        let plist = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+        try plist.write(to: contents.appendingPathComponent("Info.plist"))
+        try fm.copyItem(at: launcher, to: macOS.appendingPathComponent("launcher"))
+        try run("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", bundleID, bundle.path])
     }
 
+    /// Starts Claude.app on the profile's data folder. Works without a profile app, and brings
+    /// the existing window forward when the profile is already running.
     func launch(_ slug: String) throws {
-        try run("/usr/bin/open", [Layout.appURL(slug).path])
+        guard fm.fileExists(atPath: Layout.mainApp.path) else { throw ProfileError("Claude.app is not in /Applications.") }
+        try run("/usr/bin/open", ["-n", "-a", Layout.mainApp.path, "--args",
+                                  "--user-data-dir=\(Layout.dataDir(slug).path)"])
     }
 
     /// Removes the profile's app (to the Trash). With `deleteData`, also trashes its data folder.

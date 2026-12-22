@@ -1,39 +1,49 @@
-// Main executable of every profile app. Starts the real Claude executable (<name>.real next to it)
-// with --user-data-dir set to the profile's data folder, read from ClaudeProfileDataDir in Info.plist.
+// Main executable of every profile app. Starts a new instance of the installed Claude.app with
+// --user-data-dir set to the profile's data folder, then exits. Claude.app itself is never copied
+// or re-signed: its helper processes only run under a parent that carries Anthropic's signature.
 #include <CoreFoundation/CoreFoundation.h>
 #include <limits.h>
-#include <mach-o/dyld.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 #include <unistd.h>
 
+static int fail(CFStringRef message) {
+    CFUserNotificationDisplayAlert(0, kCFUserNotificationStopAlertLevel, NULL, NULL, NULL,
+                                   CFSTR("Could not open this Claude profile"), message,
+                                   NULL, NULL, NULL, NULL);
+    return 1;
+}
+
+static int readPath(CFStringRef key, char *out, CFIndex size) {
+    CFTypeRef value = CFBundleGetValueForInfoDictionaryKey(CFBundleGetMainBundle(), key);
+    return value && CFGetTypeID(value) == CFStringGetTypeID() &&
+           CFStringGetFileSystemRepresentation((CFStringRef)value, out, size);
+}
+
 int main(int argc, char *argv[]) {
-    char self[PATH_MAX];
-    uint32_t size = sizeof(self);
-    if (_NSGetExecutablePath(self, &size) != 0) return 1;
-
-    char real[PATH_MAX + 8];
-    snprintf(real, sizeof(real), "%s.real", self);
-
-    CFBundleRef bundle = CFBundleGetMainBundle();
-    CFTypeRef value = bundle ? CFBundleGetValueForInfoDictionaryKey(bundle, CFSTR("ClaudeProfileDataDir")) : NULL;
-    char dataDir[PATH_MAX];
-    if (!value || CFGetTypeID(value) != CFStringGetTypeID() ||
-        !CFStringGetCString((CFStringRef)value, dataDir, sizeof(dataDir), kCFStringEncodingUTF8)) {
-        fprintf(stderr, "claude-profiles: ClaudeProfileDataDir missing from Info.plist\n");
-        return 1;
+    char app[PATH_MAX], dataDir[PATH_MAX];
+    if (!readPath(CFSTR("ClaudeProfileMainApp"), app, sizeof(app)) ||
+        !readPath(CFSTR("ClaudeProfileDataDir"), dataDir, sizeof(dataDir))) {
+        return fail(CFSTR("The profile app is damaged. Rebuild it in claude-profiles."));
+    }
+    if (access(app, F_OK) != 0) {
+        return fail(CFSTR("Claude.app is not in the Applications folder."));
     }
 
     char flag[PATH_MAX + 32];
     snprintf(flag, sizeof(flag), "--user-data-dir=%s", dataDir);
 
-    char **next = calloc((size_t)argc + 2, sizeof(char *));
+    // open -n -a <app> --args <flag> [arguments passed to the profile app]
+    char **next = calloc((size_t)argc + 6, sizeof(char *));
     if (!next) return 1;
-    next[0] = real;
-    next[1] = flag;
-    for (int i = 1; i < argc; i++) next[i + 1] = argv[i];
-    execv(real, next);
-    perror("claude-profiles: exec");
-    return 1;
+    int n = 0;
+    next[n++] = "/usr/bin/open";
+    next[n++] = "-n";
+    next[n++] = "-a";
+    next[n++] = app;
+    next[n++] = "--args";
+    next[n++] = flag;
+    for (int i = 1; i < argc; i++) next[n++] = argv[i];
+    execv(next[0], next);
+    return fail(CFSTR("macOS could not start Claude.app."));
 }

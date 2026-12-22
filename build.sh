@@ -15,7 +15,7 @@ lipo -create -output "$APP/Contents/MacOS/claude-profiles" build/claude-profiles
 
 clang -O2 -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 -framework CoreFoundation \
   -o "$APP/Contents/Resources/profile-launcher" Sources/profile-launcher.c
-cp Resources/profile.entitlements Resources/AppIcon.icns "$APP/Contents/Resources/"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

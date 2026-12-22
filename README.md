@@ -14,26 +14,25 @@ account and start each copy with its own `--user-data-dir`. That works, but ever
 about 645 MB, and each account then downloads its own sandbox VM image (about 12 GB).
 Four accounts cost roughly 50 GB.
 
-claude-profiles builds the same per-account apps using APFS clones, so the copies share
-their data on disk until something changes:
+claude-profiles runs every account from the one installed `Claude.app`, each with its own data
+folder, and shares the VM image between them using APFS clones:
 
 | | Full copies | claude-profiles |
 |---|---|---|
-| App per profile | ~645 MB | ~0 MB (clone, only the outer app is re-signed) |
+| App per profile | ~645 MB | ~1 MB (a small launcher) |
 | VM image per profile | ~12 GB | ~0 MB (clone of the main app's image) |
 | Create a profile | minutes | ~3 seconds |
 
 ## Features
 
-- **Profile apps** — `Claude-<profile>.app` in `/Applications`, each with its own bundle ID,
-  Dock icon, login and data folder. They start on their own; claude-profiles does not need
-  to be running.
+- **Profile apps** — `Claude-<profile>.app` in `/Applications`, each with its own login and data
+  folder. They start on their own; claude-profiles does not need to be running.
 - **Shared VM image** — a new profile's VM files are cloned from the main `Claude.app`'s
   image. Existing profiles can be switched to the shared image too.
 - **Terminal commands for Claude Code** — one `claude-<profile>` command per profile, each with
   its own `CLAUDE_CONFIG_DIR`, so every account has its own Claude Code login and settings.
   Also available on Linux and Windows (see below).
-- **Updates** — after `Claude.app` updates, rebuild the profile apps in one click.
+- **Updates** — when `Claude.app` updates, every profile uses the new version. Nothing to rebuild.
 - **Adopts existing profiles** — uses the common layout
   (`~/.claude-profiles/<profile>/…` and `/Applications/Claude-<profile>.app`), so profiles
   made by other launchers show up and can be converted.
@@ -89,7 +88,7 @@ Open **claude-profiles** from Applications, or use the terminal:
 ```text
 claude-profiles list                          profiles, app type and VM sharing state
 claude-profiles create "Work"                 create Claude-work.app and the alias claude-work
-claude-profiles rebuild <profile>|--all       rebuild apps after Claude.app updates
+claude-profiles rebuild <profile>|--all       rebuild apps (converts old copies)
 claude-profiles share-vm <profile>|--all      share the main VM image with a profile
 claude-profiles share-vm <profile> --reset-disk
                                               also replace the profile's VM disk (see below)
@@ -103,14 +102,12 @@ alias.
 
 ## How it works
 
-**Profile apps.** `Claude.app` is cloned with `clonefile(2)`. In the clone, the bundle ID
-becomes `com.anthropic.claudefordesktop-<profile>`, the display name becomes the profile
-name, and the main executable is replaced by a small launcher
-([`profile-launcher.c`](Sources/profile-launcher.c)) that starts the original executable
-with `--user-data-dir=~/.claude-profiles/<profile>/Library/Application Support/Claude`.
-Only the outer app and its main executable are re-signed (ad hoc, with the entitlements in
-[`profile.entitlements`](Resources/profile.entitlements)). Frameworks and helpers keep their
-original signatures, so their files stay shared with `Claude.app`.
+**Profile apps.** Each `Claude-<profile>.app` is a small launcher
+([`profile-launcher.c`](Sources/profile-launcher.c)) that starts a new instance of
+`/Applications/Claude.app` with
+`--user-data-dir=~/.claude-profiles/<profile>/Library/Application Support/Claude`, then exits.
+`Claude.app` is not copied, changed or re-signed. Current versions require this: Claude's helper
+processes quit unless the app that starts them carries Anthropic's signature.
 
 **VM image.** The sandbox VM lives in `vm_bundles/claudevm.bundle` inside each data folder.
 The kernel, initrd and compressed image are identical for one VM version, so they are
@@ -129,11 +126,13 @@ written, so savings shrink as each VM writes.
 
 - A profile has to be quit before it is rebuilt, removed or has its VM shared.
 - Replaced and removed apps go to the Trash. Empty it to get the space back.
-- Re-signing changes the app's code signature, so macOS may ask once for keychain access
-  ("Claude Safe Storage") after a rebuild. Choose **Always Allow**.
-- Ad-hoc signed apps cannot use features tied to Anthropic's developer team ID, such as some
-  keychain-backed sign-in options.
-- When `Claude.app` updates, existing profile apps keep the old version until rebuilt.
+- **Upgrading from an earlier version:** old profile apps are re-signed copies of `Claude.app`.
+  They ask for keychain access and then close. Run `claude-profiles rebuild --all` once to
+  convert them. Profile data is kept.
+- Running profiles all show Claude's name and icon in the Dock, because they are the same app.
+- Browser sign-in returns to Claude through a link, which macOS may hand to any running
+  instance. When you sign in to a profile, quit the other Claude windows first.
+- When `Claude.app` updates, quit and reopen profiles that were running.
 - A seeded VM image is only used if the app accepts it; otherwise the profile downloads its
   own copy, as it would without this tool.
 
