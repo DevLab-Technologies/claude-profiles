@@ -8,8 +8,8 @@ func usage() -> Never {
     usage: claude-profiles [command]
       (no command)                 open the app window
       list                         show profiles, app type and VM sharing state
-      create <name>                create a profile app (APFS clone of Claude.app)
-      rebuild <slug>|--all         rebuild profile apps from the current Claude.app
+      create <name>                create a profile app (opens Claude.app with its own data)
+      rebuild <slug>|--all         rebuild profile apps (converts old copies)
       share-vm <slug>|--all [--reset-disk]
                                    share the main app's VM image with a profile
       remove <slug> [--delete-data]
@@ -34,9 +34,8 @@ func cli(_ args: [String]) -> Int32 {
         case "list":
             print("Claude.app \(m.mainAppVersion ?? "not found")")
             for p in m.profiles() {
-                let app = p.kind == .clone ? "clone \(p.appVersion ?? "?")" : "\(p.kind.rawValue) \(p.appVersion ?? "")"
                 print(String(format: "%@ %-30@ %-18@ VM: %@", p.running ? "●" : "○",
-                             p.slug as NSString, app as NSString, p.vm.label as NSString))
+                             p.slug as NSString, p.kind.rawValue as NSString, p.vm.label as NSString))
             }
         case "create":
             guard positional.count > 1 else { usage() }
