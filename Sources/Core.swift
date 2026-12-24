@@ -13,6 +13,8 @@ enum Layout {
     static let mainVMBundle = home.appendingPathComponent("Library/Application Support/Claude/vm_bundles/claudevm.bundle")
     static let aliasFile = profilesRoot.appendingPathComponent("shell-aliases.zsh")
     static let zshrc = home.appendingPathComponent(".zshrc")
+    static let installerID = "com.anthropic.claudefordesktop.ShipIt"
+    static let installerState = home.appendingPathComponent("Library/Caches/\(installerID)/ShipItState.plist")
     static let bundleIDPrefix = "com.anthropic.claudefordesktop-"
     static let builderKey = "ClaudeProfilesBuilder"
     static let builderValue = "claude-profiles"
@@ -108,6 +110,12 @@ func run(_ tool: String, _ args: [String]) throws -> String {
     return text
 }
 
+/// Processes whose command line matches `pattern`. `-a` includes this process's ancestors, which
+/// pgrep leaves out by default: the tool may be running inside one of the instances it looks for.
+func pids(matching pattern: String) -> [pid_t] {
+    ((try? run("/usr/bin/pgrep", ["-a", "-f", pattern])) ?? "").split(separator: "\n").compactMap { pid_t($0) }
+}
+
 func filesIdentical(_ a: URL, _ b: URL) -> Bool {
     guard let sa = try? FileManager.default.attributesOfItem(atPath: a.path)[.size] as? Int64,
           let sb = try? FileManager.default.attributesOfItem(atPath: b.path)[.size] as? Int64,
@@ -192,11 +200,11 @@ final class ProfileManager {
 
     func isRunning(_ slug: String) -> Bool {
         // Profile instances run with --user-data-dir pointing into the profile folder.
-        (try? run("/usr/bin/pgrep", ["-f", Layout.profileRoot(slug).path + "/Library"])) != nil
+        !pids(matching: Layout.profileRoot(slug).path + "/Library").isEmpty
     }
 
     var mainAppRunning: Bool {
-        (try? run("/usr/bin/pgrep", ["-f", Layout.mainApp.path + "/Contents/MacOS/Claude$"])) != nil
+        !pids(matching: Layout.mainApp.path + "/Contents/MacOS/Claude$").isEmpty
     }
 
     func slugify(_ name: String) -> String {
@@ -297,9 +305,7 @@ final class ProfileManager {
     /// Starts Claude.app on the profile's data folder. Works without a profile app, and brings
     /// the existing window forward when the profile is already running.
     func launch(_ slug: String) throws {
-        guard fm.fileExists(atPath: Layout.mainApp.path) else { throw ProfileError("Claude.app is not in /Applications.") }
-        try run("/usr/bin/open", ["-n", "-a", Layout.mainApp.path, "--args",
-                                  "--user-data-dir=\(Layout.dataDir(slug).path)"])
+        try startClaude(dataDir: Layout.dataDir(slug).path)
     }
 
     /// Removes the profile's app (to the Trash). With `deleteData`, also trashes its data folder.

@@ -33,6 +33,7 @@ folder, and shares the VM image between them using APFS clones:
   its own `CLAUDE_CONFIG_DIR`, so every account has its own Claude Code login and settings.
   Also available on Linux and Windows (see below).
 - **Updates** — when `Claude.app` updates, every profile uses the new version. Nothing to rebuild.
+  The window shows when an update is waiting, and **Update Claude** installs it.
 - **Adopts existing profiles** — uses the common layout
   (`~/.claude-profiles/<profile>/…` and `/Applications/Claude-<profile>.app`), so profiles
   made by other launchers show up and can be converted.
@@ -132,7 +133,10 @@ written, so savings shrink as each VM writes.
 - Running profiles all show Claude's name and icon in the Dock, because they are the same app.
 - Browser sign-in returns to Claude through a link, which macOS may hand to any running
   instance. When you sign in to a profile, quit the other Claude windows first.
-- When `Claude.app` updates, quit and reopen profiles that were running.
+- Claude installs an update only when no Claude window is open. An idle profile quits to let its
+  update install, and stays closed if another profile is still open. When claude-profiles shows
+  that an update is waiting, click **Update Claude**: it quits every Claude window, waits for the
+  update and reopens the ones that were open. Running work, such as Claude Code sessions, stops.
 - A seeded VM image is only used if the app accepts it; otherwise the profile downloads its
   own copy, as it would without this tool.
 

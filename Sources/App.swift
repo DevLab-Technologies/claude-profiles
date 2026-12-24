@@ -9,6 +9,7 @@ final class Store: ObservableObject {
     @Published var error: String?
     @Published var mainVersion: String?
     @Published var aliasesInstalled = false
+    @Published var update: ClaudeUpdate?
     let manager = ProfileManager()
 
     func refresh() {
@@ -16,11 +17,22 @@ final class Store: ObservableObject {
             let list = manager.profiles()
             let version = manager.mainAppVersion
             let aliases = manager.aliasesInstalled
+            let update = manager.waitingUpdate()
             await MainActor.run {
-                self.profiles = list
-                self.mainVersion = version
-                self.aliasesInstalled = aliases
+                // Assign only what changed: every assignment redraws the window.
+                if self.profiles != list { self.profiles = list }
+                if self.mainVersion != version { self.mainVersion = version }
+                if self.aliasesInstalled != aliases { self.aliasesInstalled = aliases }
+                if self.update != update { self.update = update }
             }
+        }
+    }
+
+    /// Keeps the list current while the window is open; profiles also start and quit on their own.
+    func refreshContinuously() async {
+        while !Task.isCancelled {
+            refresh()
+            try? await Task.sleep(for: .seconds(5))
         }
     }
 
@@ -54,6 +66,7 @@ struct ContentView: View {
     @State private var showNew = false
     @State private var confirmRemove: Profile?
     @State private var confirmReset: Profile?
+    @State private var confirmUpdate = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -65,7 +78,7 @@ struct ContentView: View {
             logView
         }
         .frame(minWidth: 760, minHeight: 520)
-        .onAppear { store.refresh() }
+        .task { await store.refreshContinuously() }
         .toolbar {
             ToolbarItemGroup {
                 Button { store.refresh() } label: { Label("Refresh", systemImage: "arrow.clockwise") }
@@ -86,6 +99,17 @@ struct ContentView: View {
                 if let p = confirmReset { shareVM(p, reset: true) }
             }
         } message: { Text("Replaces this profile's 10 GB VM disk with a clone of the main app's. Anything installed or saved inside that VM's disk is discarded. Quit the main Claude app first.") }
+        .confirmationDialog("Quit every Claude window and update?", isPresented: $confirmUpdate) {
+            Button("Quit and update") {
+                store.perform("Updating Claude") { m, log in "Claude is now \(try m.updateClaude(log: log))." }
+            }
+        } message: { Text("Stops any work running in Claude, including Claude Code sessions. Everything that is open now reopens afterwards. This can take a few minutes.") }
+    }
+
+    private var updateNotice: some View {
+        Label("Claude \(store.update?.version ?? "update") is waiting to install. Until then, idle profiles may close.",
+              systemImage: "arrow.down.circle")
+            .foregroundStyle(.orange).font(.callout)
     }
 
     private var header: some View {
@@ -94,9 +118,14 @@ struct ContentView: View {
                 Text("Claude profiles").font(.title2.bold())
                 Text("Claude.app \(store.mainVersion ?? "not found") · every profile runs this app and can share its VM image")
                     .foregroundStyle(.secondary).font(.callout)
+                if store.update != nil { updateNotice }
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 6) {
+                if store.update != nil {
+                    Button { confirmUpdate = true } label: { Label("Update Claude…", systemImage: "arrow.down.circle") }
+                        .disabled(store.busy != nil)
+                }
                 if !store.needsRebuild.isEmpty {
                     Button {
                         let targets = store.needsRebuild.filter { !$0.running }

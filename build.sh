@@ -7,10 +7,10 @@ APP=build/claude-profiles.app
 rm -rf build && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 swiftc -O -swift-version 5 -target arm64-apple-macos14 \
-  -o build/claude-profiles-arm64 Sources/Core.swift Sources/App.swift Sources/main.swift 2>&1 | grep -v "^$" || true
+  -o build/claude-profiles-arm64 Sources/Core.swift Sources/Update.swift Sources/App.swift Sources/main.swift 2>&1 | grep -v "^$" || true
 [[ -f build/claude-profiles-arm64 ]] || { echo "Swift build failed"; exit 1; }
 swiftc -O -swift-version 5 -target x86_64-apple-macos14 \
-  -o build/claude-profiles-x86_64 Sources/Core.swift Sources/App.swift Sources/main.swift
+  -o build/claude-profiles-x86_64 Sources/Core.swift Sources/Update.swift Sources/App.swift Sources/main.swift
 lipo -create -output "$APP/Contents/MacOS/claude-profiles" build/claude-profiles-arm64 build/claude-profiles-x86_64
 
 clang -O2 -arch arm64 -arch x86_64 -mmacosx-version-min=12.0 -framework CoreFoundation \
